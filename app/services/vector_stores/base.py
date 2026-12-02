@@ -52,3 +52,10 @@ class BaseVectorStore(ABC):
         Verifies vector store connection status.
         """
         pass
+
+    async def close(self) -> None:
+        """Release resources at worker shutdown. Adapters may override."""
+
+
+class VectorStoreError(RuntimeError):
+    """Storage failed; callers must not interpret this as empty evidence."""

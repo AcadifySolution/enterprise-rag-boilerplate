@@ -1,20 +1,33 @@
+from functools import lru_cache
+
 from app.core.config import settings
 from app.services.vector_stores.base import BaseVectorStore
-from app.services.vector_stores.pgvector import PgVectorStore
-from app.services.vector_stores.pinecone import PineconeVectorStore
-from app.services.vector_stores.qdrant import QdrantVectorStore
 
 
+@lru_cache(maxsize=1)
 def get_vector_store() -> BaseVectorStore:
-    """
-    Factory function instantiating the requested vector database wrapper.
-    """
+    """One store per worker; optional SDKs are imported only when selected."""
     db_type = settings.VECTOR_DB_TYPE.lower()
+    if db_type == "sqlite":
+        from app.services.vector_stores.sqlite import SQLiteVectorStore
+
+        return SQLiteVectorStore()
     if db_type == "pinecone":
+        from app.services.vector_stores.pinecone import PineconeVectorStore
+
         return PineconeVectorStore()
-    elif db_type == "qdrant":
+    if db_type == "qdrant":
+        from app.services.vector_stores.qdrant import QdrantVectorStore
+
         return QdrantVectorStore()
-    elif db_type == "pgvector":
+    if db_type == "pgvector":
+        from app.services.vector_stores.pgvector import PgVectorStore
+
         return PgVectorStore()
-    else:
-        raise ValueError(f"Unsupported vector database config: {settings.VECTOR_DB_TYPE}")
+    raise ValueError(f"Unsupported vector database config: {db_type}")
+
+
+async def close_vector_store() -> None:
+    if get_vector_store.cache_info().currsize:
+        await get_vector_store().close()
+    get_vector_store.cache_clear()

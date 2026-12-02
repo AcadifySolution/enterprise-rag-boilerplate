@@ -5,7 +5,7 @@ from qdrant_client.http import models
 
 from app.core.config import settings
 from app.core.logging import logger
-from app.services.vector_stores.base import BaseVectorStore
+from app.services.vector_stores.base import BaseVectorStore, VectorStoreError
 
 
 class QdrantVectorStore(BaseVectorStore):
@@ -35,7 +35,7 @@ class QdrantVectorStore(BaseVectorStore):
                     ),
                 )
         except Exception as e:
-            logger.error(f"Error ensuring collection exists: {str(e)}")
+            raise VectorStoreError("Error ensuring collection exists") from e
 
     async def upsert(
         self,
@@ -52,18 +52,21 @@ class QdrantVectorStore(BaseVectorStore):
             points = []
             for idx, vec, meta, txt in zip(ids, vectors, metadatas, texts):
                 # Put payload text and other properties together
-                payload = {**meta, "text": txt}
+                payload = {**(meta or {}), "text": txt}
                 points.append(models.PointStruct(id=idx, vector=vec, payload=payload))
 
             await self.client.upsert(collection_name=self.collection_name, points=points)
             return True
         except Exception as e:
-            logger.error(f"Qdrant upsert failed: {str(e)}")
-            return False
+            raise VectorStoreError("Qdrant upsert failed") from e
 
     async def query(
         self, vector: List[float], top_k: int = 5, filter_dict: Optional[Dict[str, Any]] = None
     ) -> List[Dict[str, Any]]:
+        if any(
+            type(value) not in (str, bool, int, float) for value in (filter_dict or {}).values()
+        ):
+            raise ValueError("Metadata filters require string, boolean or numeric values")
         try:
             exists = await self.client.collection_exists(self.collection_name)
             if not exists:
@@ -73,29 +76,31 @@ class QdrantVectorStore(BaseVectorStore):
             if filter_dict:
                 must_filters = []
                 for key, val in filter_dict.items():
-                    must_filters.append(
-                        models.FieldCondition(key=key, match=models.MatchValue(value=val))
+                    condition = (
+                        models.FieldCondition(key=key, range=models.Range(gte=val, lte=val))
+                        if isinstance(val, float)
+                        else models.FieldCondition(key=key, match=models.MatchValue(value=val))
                     )
+                    must_filters.append(condition)
                 qdrant_filter = models.Filter(must=must_filters)
 
-            hits = await self.client.search(
+            response = await self.client.query_points(
                 collection_name=self.collection_name,
-                query_vector=vector,
+                query=vector,
                 limit=top_k,
                 query_filter=qdrant_filter,
             )
 
             results = []
-            for hit in hits:
-                payload = hit.payload or {}
+            for hit in response.points:
+                payload = dict(hit.payload or {})
                 text = payload.pop("text", "")
                 results.append(
                     {"id": str(hit.id), "score": hit.score, "text": text, "metadata": payload}
                 )
             return results
         except Exception as e:
-            logger.error(f"Qdrant query failed: {str(e)}")
-            return []
+            raise VectorStoreError("Qdrant query failed") from e
 
     async def delete(self, ids: List[str]) -> bool:
         try:
@@ -109,8 +114,7 @@ class QdrantVectorStore(BaseVectorStore):
             )
             return True
         except Exception as e:
-            logger.error(f"Qdrant delete failed: {str(e)}")
-            return False
+            raise VectorStoreError("Qdrant delete failed") from e
 
     async def clear(self) -> bool:
         try:
@@ -118,13 +122,14 @@ class QdrantVectorStore(BaseVectorStore):
                 await self.client.delete_collection(self.collection_name)
             return True
         except Exception as e:
-            logger.error(f"Qdrant clear collection failed: {str(e)}")
-            return False
+            raise VectorStoreError("Qdrant clear collection failed") from e
 
     async def verify_connectivity(self) -> bool:
         try:
             await self.client.get_collections()
             return True
         except Exception as e:
-            logger.error(f"Qdrant connection verification failed: {str(e)}")
-            return False
+            raise VectorStoreError("Qdrant connection verification failed") from e
+
+    async def close(self) -> None:
+        await self.client.close()

@@ -1,3 +1,6 @@
+import uuid
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -45,7 +48,8 @@ def test_semantic_chunker():
 
     assert len(chunks) > 0
     for idx, chunk in enumerate(chunks):
-        assert chunk["id"] == f"parent-node-xyz_chunk_{idx}"
+        assert str(uuid.UUID(chunk["id"])) == chunk["id"]
+        assert chunk["metadata"]["chunk_index"] == idx
         assert chunk["metadata"]["parent_chunk_id"] == "parent-node-xyz"
         assert "chunk_index" in chunk["metadata"]
         assert "token_count" in chunk["metadata"]
@@ -84,3 +88,6 @@ def test_ingest_file_endpoint():
     data = response.json()
     assert data["status"] == "success"
     assert data["processed_chunks"] > 0
+
+
+pytestmark = pytest.mark.usefixtures("mock_vector_store")

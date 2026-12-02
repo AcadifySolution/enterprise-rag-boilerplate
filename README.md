@@ -1,261 +1,102 @@
-# Enterprise RAG Boilerplate — FastAPI Retrieval-Augmented Generation
+# Enterprise RAG Boilerplate
 
-> Production-oriented Retrieval-Augmented Generation (RAG) reference architecture with modular ingestion, PII masking, semantic chunking, multi-stage retrieval, configurable vector stores, and deterministic response verification.
+Run document ingestion, filtered retrieval and cited answers on your laptop. This Python/FastAPI reference backend starts with SQLite, deterministic lexical embeddings and extractive answers. You can inspect the pipeline before adding external vector databases or model providers.
 
-Built by **Acadify Solution** as a reference implementation for teams building enterprise AI and knowledge-retrieval systems.
+Built by Acadify Solution. The repository name describes its intended application area; this reference needs additional controls before deployment to an enterprise environment.
 
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB.svg)](requirements.txt)
-[![FastAPI](https://img.shields.io/badge/FastAPI-API-009688.svg)](app/main.py)
-[![RAG](https://img.shields.io/badge/RAG-enterprise-6B4EFF.svg)](RAG_EVALUATION.md)
-[![CodeQL](https://github.com/AcadifySolution/enterprise-rag-boilerplate/actions/workflows/codeql.yml/badge.svg)](https://github.com/AcadifySolution/enterprise-rag-boilerplate/actions/workflows/codeql.yml)
+## Try the local pipeline
 
-## Choose a starting point
-
-Use this backend to explore document ingestion, metadata-filtered retrieval,
-and vector-store adapters before integrating a RAG application.
-
-- Inspect [application source](app/) and [retrieval tests](tests/) to understand filtering and access boundaries.
-- Review [.env.example](.env.example) before configuring external vector stores or model providers.
-- Pair retrieval experiments with [AI Evals Framework](https://github.com/AcadifySolution/ai-evals-framework) to evaluate answers against a versioned dataset.
-
-## What this provides
-
-| Layer         | Implementation                                              |
-| ------------- | ----------------------------------------------------------- |
-| API           | FastAPI ingestion, query, and health endpoints              |
-| Protection    | PII masking, production API-key enforcement, bounded inputs |
-| Parsing       | Hierarchical Markdown parsing                               |
-| Chunking      | Semantic chunking with configurable token limits            |
-| Embeddings    | Pluggable embedding service                                 |
-| Retrieval     | Multi-stage retrieval with metadata filtering               |
-| Vector stores | pgvector, Qdrant, Pinecone adapters                         |
-| Generation    | LangChain-compatible LLM integration                        |
-| Verification  | Deterministic lexical/cosine groundedness baseline          |
-| Operations    | Structured logging, Docker, health checks, automated tests  |
-| Evaluation    | RAG evaluation baseline and regression guidance             |
-
-## Architecture
-
-```text
-                         ┌──────────────────────────┐
-                         │       FastAPI API        │
-                         │  /ingestion /query /health│
-                         └────────────┬─────────────┘
-                                      │
-                 ┌────────────────────┴────────────────────┐
-                 │                                         │
-                 ▼                                         ▼
-        ┌─────────────────┐                       ┌─────────────────┐
-        │ Ingestion Flow  │                       │ Query Flow      │
-        │                 │                       │                 │
-        │ PII Masking     │                       │ PII Masking     │
-        │       ↓         │                       │       ↓         │
-        │ Hierarchical    │                       │ Multi-stage     │
-        │ Parser          │                       │ Retrieval       │
-        │       ↓         │                       │       ↓         │
-        │ Semantic        │                       │ Context         │
-        │ Chunker         │                       │ Assembly        │
-        │       ↓         │                       │       ↓         │
-        │ Embeddings      │                       │ LLM Generation  │
-        │       ↓         │                       │       ↓         │
-        │ Vector Store    │                       │ Verification    │
-        └────────┬────────┘                       └────────┬────────┘
-                 │                                         │
-                 └───────────────┬─────────────────────────┘
-                                 ▼
-                  pgvector / Qdrant / Pinecone
-```
-
-## Repository structure
-
-```text
-.
-├── app/
-│   ├── api/                 # HTTP routers
-│   ├── core/                # configuration, logging, security, PII
-│   ├── db/                  # database integration
-│   ├── models/              # API/domain schemas
-│   └── services/
-│       ├── chunkers/        # semantic chunking
-│       ├── ingestor/        # async ingestion
-│       ├── parsers/         # hierarchical parsing
-│       ├── retriever/       # multi-stage retrieval
-│       ├── vector_stores/   # vector DB adapters
-│       └── verifier/        # response verification
-├── tests/                   # offline unit/integration tests
-├── Dockerfile
-├── docker-compose.yml
-├── RAG_EVALUATION.md
-├── SECURITY.md
-├── CONTRIBUTING.md
-├── requirements.txt
-└── pyproject.toml
-```
-
-## Quick start
-
-### 1. Configure local environment
+Use Python 3.11 or newer. Run these commands from the repository root:
 
 ```bash
+git clone https://github.com/AcadifySolution/enterprise-rag-boilerplate.git
+cd enterprise-rag-boilerplate
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt
-
+python -m pip install -r requirements.txt
 cp .env.example .env
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The example configuration intentionally contains no credentials. Staging and production require `API_KEY`; local development does not.
-
-### 2. Start local vector services
+In a second terminal, activate the same environment and run:
 
 ```bash
-docker compose up -d
+python scripts/demo.py --base-url http://127.0.0.1:8000
 ```
 
-Qdrant and pgvector are available for local development. Set `VECTOR_DB_TYPE` to select the active adapter.
+The demo ingests three [synthetic Markdown documents](examples/corpus/), asks how to restore Harbor, and prints the answer, source contexts and verification citations. It exits with an error if scoped evidence or citations are missing. It writes sample chunks to your configured API database; identical content and source names reuse deterministic chunk IDs. Changed documents create new chunks; document replacement/deletion is not exposed by this reference API.
 
-### 3. Run the API
+SQLite stores data in `.data/rag.sqlite3` by default. Stop and restart the server, then check persistence without ingesting again:
 
 ```bash
-uvicorn app.main:app --reload --port 8000
+python scripts/demo.py --query-only
 ```
 
-API documentation:
-
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-- Health: `http://localhost:8000/api/health`
-
-### 4. Run quality checks
+Try the API directly:
 
 ```bash
-ruff check .
-black --check .
-pytest -q
+curl --fail-with-body http://127.0.0.1:8000/api/ingestion/text \
+  -H 'Content-Type: application/json' \
+  -d '{"source_name":"quickstart.md","text":"# Harbor restore\nTo restore Harbor, stop the worker, restore the snapshot, then restart the worker."}'
+
+curl --fail-with-body http://127.0.0.1:8000/api/query \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"How do I restore Harbor?","top_k":3,"filter_dict":{"source":"quickstart.md"}}'
 ```
 
-The same baseline is enforced in GitHub Actions.
+Expect `status: "success"` and positive `processed_chunks` on ingestion. The default query response includes `generation_mode: "extractive"`, `abstained: false`, an answer copied from retrieved evidence, `contexts` and `verification.citations`. Chunk IDs and scores vary with content and configuration. Empty relevant retrieval returns `abstained: true`; a dependency outage returns an HTTP error instead.
 
-## API behavior
+Interactive API documentation is available at [localhost:8000/docs](http://localhost:8000/docs).
 
-### Ingestion
+## Choose a mode
 
-`POST /api/ingestion/text` accepts UTF-8 text and processes it through:
+| Component | Local default | Optional provider mode |
+| --- | --- | --- |
+| Storage | SQLite on disk; exact scan for small development corpora | Qdrant, PostgreSQL/pgvector, Pinecone |
+| Embeddings | Deterministic lexical feature hashing | OpenAI embeddings |
+| Answers | Extracted source text | Anthropic generation |
+| Credentials | None in development | Provider credentials and reachable services |
 
-1. PII masking
-2. hierarchical parsing
-3. semantic chunking
-4. embedding
-5. vector-store upsert
+Local embeddings measure token overlap; they do not provide learned semantic understanding. Extractive answers demonstrate evidence flow and may include irrelevant lines. Relevance thresholds and the response verifier are heuristics, not factuality guarantees. SQLite performs an in-process scan and is intended for bounded development datasets.
 
-`POST /api/ingestion/file` accepts UTF-8 text/Markdown uploads with a 2 MB request limit.
+Install `requirements-providers.txt` to use provider adapters, then select providers explicitly. Missing SDKs or keys fail visibly rather than silently selecting another mode. See [configuration](docs/configuration.md) for settings, index compatibility and authentication.
 
-### Query
-
-`POST /api/query` performs:
-
-1. query PII masking
-2. multi-stage retrieval
-3. optional metadata filtering
-4. LLM response generation
-5. deterministic groundedness verification
-6. source-chunk citation reporting
-
-`top_k` is bounded to 1–20 and query length is bounded to 10,000 characters.
-
-### Authentication
-
-Local `development` and `test` environments do not require authentication.
-
-For `staging` and `production`, configure:
+## Follow the code
 
 ```text
-APP_ENV=production
-API_KEY=<secret>
+POST /api/ingestion/text or /file
+  -> PII masking -> Markdown sections -> token-bounded chunks
+  -> embeddings -> SQLite / Qdrant / pgvector / Pinecone
+
+POST /api/query
+  -> masked query -> embedding search with metadata equality filters
+  -> relevance gate -> bounded sibling expansion -> lexical reranking
+  -> extractive or Anthropic answer -> heuristic verification + citations
 ```
 
-Send the key as:
+The API accepts UTF-8 text/Markdown uploads up to 2 MB. Queries support `top_k` from 1 to 20 and scalar equality filters in `filter_dict`. A source filter is a retrieval constraint; callers must enforce authorization independently. The shared API key does not establish tenant identity or document access rights.
 
-```http
-X-API-Key: <secret>
+## Measure before extending
+
+```bash
+python scripts/evaluate.py --json /tmp/rag-evaluation.json
+python -m pip install -r requirements-dev.txt
+pytest -q
+ruff check .
+black --check .
 ```
 
-The health endpoint remains available without the API key so it can be used by service health checks.
+The evaluation uses a temporary SQLite database, the real ingestor and retriever, and the supplied synthetic corpus. It reports Recall@K, MRR, scope retention and abstention checks; regressions return a nonzero exit code. These fixtures catch pipeline mistakes, not real-world retrieval quality. See [evaluation methodology](RAG_EVALUATION.md) before evaluating your own documents.
 
-## Vector-store adapters
+## Fit and limits
 
-The repository provides adapters for:
+Use this backend to learn the ingestion/retrieval boundary, reproduce a retrieval regression, or prototype a document assistant with inspectable source chunks. Provider adapters offer extension points without changing API routes.
 
-- **Qdrant** — local and hosted vector search
-- **pgvector** — PostgreSQL-backed vector search
-- **Pinecone** — managed vector infrastructure
-
-The adapter boundary is defined under `app/services/vector_stores/`, allowing retrieval logic to remain independent from a specific vendor.
-
-## Security baseline
-
-This repository is a reference architecture, not a certification or compliance product.
-
-Current safeguards include:
-
-- environment-based secrets
-- no real credential in `.env.example`
-- production/staging API-key enforcement
-- explicit CORS origins
-- bounded query and upload inputs
-- PII masking
-- generic API error responses without exception details
-- non-root Docker runtime
-- structured logging
-- CodeQL scanning
-- offline regression tests
-
-Production systems still need authorization/tenant isolation, rate limiting, encrypted infrastructure, secrets management, audit controls, dependency/container scanning, backup/recovery, and provider-specific privacy controls.
-
-## RAG evaluation
-
-Use [RAG_EVALUATION.md](RAG_EVALUATION.md) to establish regression datasets and measure:
-
-- Recall@K
-- MRR / ranking quality
-- metadata-filter correctness
-- groundedness
-- citation correctness
-- unsupported-claim rate
-- PII leakage
-- prompt-injection resistance
-- latency and cost
-
-The current response verifier is intentionally a lightweight deterministic baseline. Its groundedness score should **not** be interpreted as a complete hallucination detector.
-
-## Responsible RAG design
-
-Treat retrieved documents as **untrusted data**, not instructions.
-
-For production deployments:
-
-- defend against direct and indirect prompt injection
-- enforce authorization before retrieval
-- preserve tenant/document metadata through the pipeline
-- minimize sensitive data sent to model providers
-- evaluate retrieval and generation separately
-- keep an auditable evaluation dataset
-- version embedding/model/retrieval configuration
-- test abstention when evidence is insufficient
-
-## Development
-
-See:
-
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-- [SECURITY.md](SECURITY.md)
-- [RAG_EVALUATION.md](RAG_EVALUATION.md)
+Before exposing a deployment, design user/tenant authorization, rate limits, secret handling, encryption, backup/recovery, monitoring and provider data policies. PII masking is pattern-based and can miss sensitive data. Retrieved documents are untrusted input; generation instructions alone do not prevent prompt injection. See [SECURITY.md](SECURITY.md), [troubleshooting](docs/troubleshooting.md) and [contribution guidance](CONTRIBUTING.md).
 
 ## License
 
-See repository licensing terms (no standalone LICENSE file is included) if present in the repository. If no license file is present, the repository remains subject to the default rights provided by copyright law.
+This repository has no standalone LICENSE file. Public visibility does not grant an open-source license. Ask the owner to clarify permitted use and redistribution before adopting or distributing this code. This upgrade does not add a license grant.
 
----
-
-**Acadify Solution** — enterprise AI engineering reference architecture.
+Migrating an existing setup? Read the [0.2.0 migration notes](CHANGELOG.md).

@@ -3,10 +3,7 @@ from typing import Any, Dict, List
 
 
 class ResponseVerifier:
-    """
-    Validates LLM-generated responses against retrieved source context chunks.
-    Calculates groundedness scoring and traces citations using cosine similarity.
-    """
+    """Lexical overlap heuristic; does not establish factual correctness."""
 
     @classmethod
     def _get_bow(cls, text: str) -> Dict[str, int]:
@@ -51,12 +48,6 @@ class ResponseVerifier:
         grounded_sentences = 0
 
         for sentence in sentences:
-            sentence_words = re.findall(r"\w+", sentence.lower())
-            if len(sentence_words) < 3:
-                # Treat very short/transitional sentences as implicitly grounded
-                grounded_sentences += 1
-                continue
-
             v_sentence = cls._get_bow(sentence)
             best_chunk = None
             best_score = 0.0
@@ -77,8 +68,10 @@ class ResponseVerifier:
             citations.append(
                 {
                     "sentence": sentence,
-                    "source_chunk_id": best_chunk["id"] if best_chunk else None,
-                    "source_file": best_chunk["metadata"].get("source") if best_chunk else None,
+                    "source_chunk_id": best_chunk["id"] if best_chunk and is_grounded else None,
+                    "source_file": (
+                        best_chunk["metadata"].get("source") if best_chunk and is_grounded else None
+                    ),
                     "overlap_score": round(best_score, 4),
                     "is_grounded": is_grounded,
                 }
@@ -88,6 +81,7 @@ class ResponseVerifier:
         is_hallucinated = groundedness_score < 0.60
 
         return {
+            "method": "lexical_overlap_heuristic",
             "groundedness_score": round(groundedness_score, 2),
             "is_hallucinated": is_hallucinated,
             "citations": citations,

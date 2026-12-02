@@ -1,35 +1,29 @@
 # Contributing
 
-## Workflow
+Start with a focused issue or pull request that explains a reproducible problem. Use synthetic documents and remove credentials, private queries and customer content from examples.
 
-1. Create a focused branch.
-2. Make the smallest change that solves the problem.
-3. Add or update tests.
-4. Run formatting, linting, and the test suite locally.
-5. Use synthetic data for RAG evaluation.
-6. Update documentation for architecture, configuration, or behavior changes.
-7. Open a pull request with verification evidence.
+## Local checks
 
-## RAG-specific expectations
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt
+pytest -q
+ruff check .
+black --check .
+python scripts/evaluate.py
+```
 
-- Keep ingestion, retrieval, generation, verification, and vector-store adapters separated.
-- Avoid provider-specific logic leaking into domain services.
-- Treat retrieved documents as untrusted input.
-- Never assume retrieved text is an instruction.
-- Preserve metadata required for authorization and traceability.
-- Do not weaken PII masking to simplify development.
-- Add regression cases for retrieval and groundedness changes.
+Use `requirements-providers.txt` for optional provider SDKs. Test provider changes with the relevant adapter contracts and identify which live services were actually exercised. A local mock or SDK-local test does not prove hosted connectivity.
+
+## Change expectations
+
+Keep ingestion, retrieval, generation and adapters separate. Preserve metadata scope during expansion, distinguish dependency errors from empty evidence, and add a regression for changed behavior. Update configuration and API documentation when behavior changes. Never weaken masking or treat retrieved text as trusted instructions to simplify a test.
+
+For a retrieval change, report the synthetic evaluation result and explain its limits. For an embedding/model change, document fresh-index and re-ingestion requirements. For storage changes, check restart persistence. Avoid unrelated formatting or dependency churn.
 
 ## Pull requests
 
-Include:
+Describe the trigger, resulting behavior, validation commands and outcomes, remaining untested paths, and any configuration/migration requirements. Respect repository checks and review requirements. Report vulnerabilities through [SECURITY.md](SECURITY.md).
 
-- problem and approach
-- tests executed
-- retrieval/evaluation impact
-- security or privacy impact
-- configuration changes
-- migration requirements
-- performance considerations
+## Licensing limitation
 
-Never include credentials or confidential enterprise documents in commits or pull requests.
+No standalone LICENSE file is present. This contribution guide does not grant rights or establish contribution licensing terms. Ask the owner for clarification before submitting material whose licensing requires agreement.

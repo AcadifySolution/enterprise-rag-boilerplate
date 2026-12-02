@@ -4,8 +4,9 @@ from typing import Any, Dict, List
 from app.core.logging import logger
 from app.core.pii_masking import PIIMasker
 from app.services.chunkers.semantic_chunker import SemanticChunker
-from app.services.embeddings import EmbeddingsService
+from app.services.embeddings import get_embeddings_service
 from app.services.parsers.hierarchical_parser import HierarchicalParser
+from app.services.vector_stores.base import VectorStoreError
 from app.services.vector_stores.factory import get_vector_store
 
 
@@ -15,8 +16,10 @@ class AsyncIngestor:
     """
 
     def __init__(self, batch_size: int = 16, max_concurrency: int = 4):
+        if batch_size <= 0 or max_concurrency <= 0:
+            raise ValueError("batch_size and max_concurrency must be positive")
         self.chunker = SemanticChunker()
-        self.embeddings_service = EmbeddingsService()
+        self.embeddings_service = get_embeddings_service()
         self.vector_store = get_vector_store()
         self.batch_size = batch_size
         self.semaphore = asyncio.Semaphore(max_concurrency)
@@ -26,7 +29,8 @@ class AsyncIngestor:
         Executes ingestion. Sanitizes text using PII masking, structures hierarchy,
         calculates embeddings in parallel, and uploads records to active vector store.
         """
-        logger.info(f"Initiating ingestion chain for: {source_name}")
+        logger.info("Initiating ingestion chain")
+        source_name = PIIMasker.mask_text(source_name)
 
         # 1. Hierarchical markdown parser
         nodes = HierarchicalParser.parse_markdown(text, source_name)
@@ -47,7 +51,7 @@ class AsyncIngestor:
         logger.info(f"Chunker partitioned sections into {len(chunks)} total sub-chunks.")
 
         if not chunks:
-            return {"status": "success", "processed_chunks": 0}
+            return {"status": "success", "processed_chunks": 0, "failed_chunks": 0}
 
         # 3. Create throttled parallel task batches
         tasks = []
@@ -57,16 +61,18 @@ class AsyncIngestor:
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        failures = sum(1 for res in results if isinstance(res, Exception) or res is False)
-        if failures > 0:
-            logger.error(f"Ingestion finished with {failures} batch upload errors.")
-            return {
-                "status": "partial_success",
-                "processed_chunks": max(0, len(chunks) - (failures * self.batch_size)),
-            }
-
-        logger.info("Successfully ingested all documents without errors.")
-        return {"status": "success", "processed_chunks": len(chunks)}
+        failed_chunks = sum(
+            len(chunks[index * self.batch_size : (index + 1) * self.batch_size])
+            for index, result in enumerate(results)
+            if isinstance(result, BaseException) or result is not True
+        )
+        if failed_chunks == len(chunks):
+            raise VectorStoreError("Document ingestion failed")
+        return {
+            "status": "partial_success" if failed_chunks else "success",
+            "processed_chunks": len(chunks) - failed_chunks,
+            "failed_chunks": failed_chunks,
+        }
 
     async def _process_batch(self, batch: List[Dict[str, Any]]) -> bool:
         """
@@ -86,6 +92,6 @@ class AsyncIngestor:
                     ids=ids, vectors=vectors, metadatas=metadatas, texts=texts
                 )
                 return success
-            except Exception as e:
-                logger.error(f"Batch processing failed: {str(e)}")
+            except Exception:
+                logger.error("Batch processing failed")
                 return False

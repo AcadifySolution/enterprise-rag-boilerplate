@@ -1,3 +1,4 @@
+import hashlib
 import re
 import uuid
 from typing import Any, Dict, List
@@ -14,6 +15,7 @@ class HierarchicalParser:
         Parses Markdown text into hierarchical sections based on heading structures (# to ######).
         Returns a list of nodes, each mapped with a unique ID and its parent's ID.
         """
+        document_digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         lines = text.split("\n")
         nodes = []
 
@@ -23,7 +25,7 @@ class HierarchicalParser:
         current_lines = []
         current_title = "Document Base"
         current_level = 0
-        current_id = str(uuid.uuid4())
+        current_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source_name}:{document_digest}:base"))
 
         def commit_node(lines_list, level, title, node_id):
             section_content = "\n".join(lines_list).strip()
@@ -50,7 +52,7 @@ class HierarchicalParser:
                 }
             )
 
-        for line in lines:
+        for line_index, line in enumerate(lines):
             match = re.match(r"^(#{1,6})\s+(.+)$", line)
             if match:
                 # Commit current accumulator before switching headers
@@ -61,7 +63,9 @@ class HierarchicalParser:
                 level = len(headings)
                 title = match.group(2).strip()
 
-                new_id = str(uuid.uuid4())
+                new_id = str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"{source_name}:{document_digest}:{line_index}")
+                )
                 header_stack[level] = new_id
 
                 # Clear nested state below current header level

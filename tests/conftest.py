@@ -1,9 +1,9 @@
+import asyncio
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pytest
 
-from app.services.vector_stores import factory
 from app.services.vector_stores.base import BaseVectorStore
 
 
@@ -70,7 +70,7 @@ class InMemoryVectorStore(BaseVectorStore):
         return True
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def mock_vector_store(monkeypatch):
     """
     Overrides the get_vector_store factory globally during tests in all importing modules.
@@ -84,5 +84,25 @@ def mock_vector_store(monkeypatch):
     monkeypatch.setattr(async_ingestor, "get_vector_store", lambda: store)
     monkeypatch.setattr(multi_stage_retriever, "get_vector_store", lambda: store)
     monkeypatch.setattr(health_router, "get_vector_store", lambda: store)
-    monkeypatch.setattr(factory, "get_vector_store", lambda: store)
     return store
+
+
+@pytest.fixture(autouse=True)
+def isolated_runtime(monkeypatch, tmp_path):
+    from app.core.config import settings
+    from app.services.embeddings import close_embeddings_service, get_embeddings_service
+    from app.services.vector_stores.factory import close_vector_store, get_vector_store
+
+    get_vector_store.cache_clear()
+    get_embeddings_service.cache_clear()
+    for key, value in {
+        "APP_ENV": "test",
+        "VECTOR_DB_TYPE": "sqlite",
+        "SQLITE_PATH": str(tmp_path / "test.sqlite3"),
+        "EMBEDDING_PROVIDER": "local",
+        "GENERATION_PROVIDER": "extractive",
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    yield
+    asyncio.run(close_embeddings_service())
+    asyncio.run(close_vector_store())
