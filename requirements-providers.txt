@@ -1,0 +1,9 @@
+# Tested direct dependencies; refresh together with requirements-lock.txt.
+-r requirements.txt
+sqlalchemy[asyncio]==2.1.9
+pgvector==0.5.1
+asyncpg==0.32.0
+qdrant-client==1.20.0
+pinecone==10.3.0
+openai==3.62.2
+anthropic==2.16.0

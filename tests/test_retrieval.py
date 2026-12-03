@@ -104,3 +104,6 @@ def test_health_endpoint():
 
     assert data["status"] == "healthy"
     assert data["vector_db_connected"] is True
+
+
+pytestmark = pytest.mark.usefixtures("mock_vector_store")

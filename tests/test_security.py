@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -43,3 +44,6 @@ def test_production_requires_api_key():
     finally:
         settings.APP_ENV = original_env
         settings.API_KEY = original_key
+
+
+pytestmark = pytest.mark.usefixtures("mock_vector_store")

@@ -1,19 +1,18 @@
+import math
 import re
 from typing import Any, Dict, List, Optional
 
-from app.core.logging import logger
-from app.services.embeddings import EmbeddingsService
+from app.core.config import settings
+from app.services.embeddings import get_embeddings_service
 from app.services.vector_stores.factory import get_vector_store
 
 
 class MultiStageRetriever:
-    """
-    Implements a multi-stage context retrieval chain.
-    """
+    """Bounded vector retrieval with scope-preserving sibling expansion."""
 
     def __init__(self):
         self.vector_store = get_vector_store()
-        self.embeddings_service = EmbeddingsService()
+        self.embeddings_service = get_embeddings_service()
 
     async def retrieve(
         self,
@@ -22,70 +21,69 @@ class MultiStageRetriever:
         filter_dict: Optional[Dict[str, Any]] = None,
         enable_expansion: bool = True,
     ) -> List[Dict[str, Any]]:
-        """
-        Orchestrates retrieval pipeline:
-        Stage 1: Semantic query search.
-        Stage 2: Context expansion to fetch sibling document segments.
-        Stage 3: Term-frequency/keyword overlap reranking.
-        """
-        logger.info(f"Initiating search context retrieval for query: '{query}'")
-
-        # Stage 1: Generate query embedding and fetch matches
+        if not query.strip() or not 1 <= top_k <= 100:
+            raise ValueError("Require a nonempty query and top_k between 1 and 100")
         query_vector = await self.embeddings_service.embed_query(query)
+        limit = min(400, top_k * settings.RETRIEVAL_CANDIDATE_MULTIPLIER)
         candidates = await self.vector_store.query(
-            vector=query_vector, top_k=top_k, filter_dict=filter_dict
+            vector=query_vector, top_k=limit, filter_dict=filter_dict
         )
-
-        if not candidates:
-            logger.info("Vector DB query returned 0 matches.")
-            return []
-
-        logger.info(f"Retrieved {len(candidates)} raw matches from database.")
-
-        # Stage 2: Sibling context expansion
         final_candidates = []
         seen_ids = set()
 
+        def add(candidate):
+            score = float(candidate.get("score", 0))
+            metadata = candidate.get("metadata", {})
+            if (
+                candidate["id"] in seen_ids
+                or not math.isfinite(score)
+                or score < settings.RETRIEVAL_MIN_SCORE
+                or any(
+                    (type(metadata.get(key)) is not type(value) or metadata.get(key) != value)
+                    for key, value in (filter_dict or {}).items()
+                )
+            ):
+                return
+            seen_ids.add(candidate["id"])
+            final_candidates.append(dict(candidate))
+
+        for candidate in candidates[:limit]:
+            add(candidate)
+        originals = list(final_candidates)
         if enable_expansion:
-            for cand in candidates:
-                parent_chunk_id = cand["metadata"].get("parent_chunk_id")
-                if parent_chunk_id:
-                    sibling_filter = dict(filter_dict or {})
-                    if (
-                        "parent_chunk_id" in sibling_filter
-                        and sibling_filter["parent_chunk_id"] != parent_chunk_id
-                    ):
-                        continue
-                    sibling_filter["parent_chunk_id"] = parent_chunk_id
-                    # Query for siblings that share the same hierarchical parent node
-                    siblings = await self.vector_store.query(
-                        vector=query_vector,
-                        top_k=10,
-                        filter_dict=sibling_filter,
-                    )
-                    for sib in siblings:
-                        if sib["id"] not in seen_ids:
-                            seen_ids.add(sib["id"])
-                            final_candidates.append(sib)
-                else:
-                    if cand["id"] not in seen_ids:
-                        seen_ids.add(cand["id"])
-                        final_candidates.append(cand)
-        else:
-            final_candidates = candidates
+            parents = set()
+            for candidate in originals:
+                parent = candidate["metadata"].get("parent_chunk_id")
+                if not parent or parent in parents:
+                    continue
+                parents.add(parent)
+                sibling_filter = dict(filter_dict or {})
+                if (
+                    "parent_chunk_id" in sibling_filter
+                    and sibling_filter["parent_chunk_id"] != parent
+                ):
+                    continue
+                sibling_filter["parent_chunk_id"] = parent
+                siblings = await self.vector_store.query(
+                    vector=query_vector, top_k=min(10, limit), filter_dict=sibling_filter
+                )
+                for sibling in siblings[: min(10, limit)]:
+                    if sibling.get("metadata", {}).get("parent_chunk_id") == parent:
+                        add(sibling)
+                if len(final_candidates) >= limit:
+                    break
 
-        # Stage 3: Keyword/Term overlap Reranking
         query_terms = set(re.findall(r"\w+", query.lower()))
-        for cand in final_candidates:
-            cand_terms = set(re.findall(r"\w+", cand["text"].lower()))
-            overlap_count = len(query_terms.intersection(cand_terms))
-            # Boost score based on keyword overlap
-            cand["rerank_score"] = cand["score"] + (0.05 * overlap_count)
-
-        # Re-sort descending based on the computed rerank score
-        final_candidates.sort(key=lambda x: x["rerank_score"], reverse=True)
-
-        # Truncate to top_k requested
-        results = final_candidates[:top_k]
-        logger.info(f"Multi-stage retrieval finalized. Returning {len(results)} contexts.")
+        for candidate in final_candidates:
+            terms = set(re.findall(r"\w+", candidate["text"].lower()))
+            candidate["rerank_score"] = candidate["score"] + 0.05 * len(query_terms & terms)
+        final_candidates.sort(key=lambda item: item["rerank_score"], reverse=True)
+        results = []
+        remaining = settings.MAX_CONTEXT_CHARS
+        for candidate in final_candidates[:top_k]:
+            if remaining <= 0:
+                break
+            candidate["text"] = candidate["text"][:remaining]
+            remaining -= len(candidate["text"])
+            results.append(candidate)
         return results

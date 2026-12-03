@@ -1,0 +1,27 @@
+name: Reproducible bug
+description: Report a failure with a synthetic example.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include secrets or private documents. Follow SECURITY.md for vulnerabilities."
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Python version, install command, selected storage/embedding/generation modes and commit.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Synthetic reproducer
+      description: Commands, sample text, HTTP status and redacted error output.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

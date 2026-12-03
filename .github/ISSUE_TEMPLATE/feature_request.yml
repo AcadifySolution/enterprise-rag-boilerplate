@@ -1,0 +1,17 @@
+name: Focused improvement
+description: Propose an improvement with a concrete developer use case.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Developer problem
+      description: Explain the workflow and where it fails today. Use synthetic examples.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed behavior and validation
+      description: Describe the smallest useful outcome, alternatives and how to verify it.
+    validations:
+      required: true

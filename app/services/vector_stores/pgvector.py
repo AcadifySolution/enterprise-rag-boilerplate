@@ -1,11 +1,13 @@
 from typing import Any, Dict, List, Optional
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Column, String, Text, delete, select, text
+from sqlalchemy import JSON, Column, String, Text, cast, delete, literal, select, text
+from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.config import settings
 from app.core.logging import logger
 from app.db.database import Base, async_session_maker, engine
-from app.services.vector_stores.base import BaseVectorStore
+from app.services.vector_stores.base import BaseVectorStore, VectorStoreError
 
 
 class DocumentEmbedding(Base):
@@ -16,7 +18,7 @@ class DocumentEmbedding(Base):
     __tablename__ = "document_embeddings"
 
     id = Column(String, primary_key=True, index=True)
-    vector = Column(Vector(1536), nullable=False)
+    vector = Column(Vector(settings.EMBEDDING_DIMENSIONS), nullable=False)
     text = Column(Text, nullable=False)
     metadata_ = Column(JSON, nullable=False, default=dict)
 
@@ -42,7 +44,7 @@ class PgVectorStore(BaseVectorStore):
             self._db_initialized = True
             logger.info("Successfully initialized PostgreSQL database with pgvector support.")
         except Exception as e:
-            logger.error(f"Error initializing pgvector database tables: {str(e)}")
+            raise VectorStoreError("Error initializing pgvector database tables") from e
 
     async def upsert(
         self,
@@ -61,55 +63,49 @@ class PgVectorStore(BaseVectorStore):
                         if doc:
                             doc.vector = vec
                             doc.text = txt
-                            doc.metadata_ = meta
+                            doc.metadata_ = meta or {}
                         else:
-                            doc = DocumentEmbedding(id=idx, vector=vec, text=txt, metadata_=meta)
+                            doc = DocumentEmbedding(
+                                id=idx, vector=vec, text=txt, metadata_=meta or {}
+                            )
                             session.add(doc)
                 await session.commit()
             return True
         except Exception as e:
-            logger.error(f"pgvector upsert failed: {str(e)}")
-            return False
+            raise VectorStoreError("pgvector upsert failed") from e
 
     async def query(
         self, vector: List[float], top_k: int = 5, filter_dict: Optional[Dict[str, Any]] = None
     ) -> List[Dict[str, Any]]:
+        if any(
+            type(value) not in (str, bool, int, float) for value in (filter_dict or {}).values()
+        ):
+            raise ValueError("Metadata filters require string, boolean or numeric values")
         await self._init_db()
         try:
             async with async_session_maker() as session:
-                # Cosine distance ordering
-                stmt = select(DocumentEmbedding).order_by(
-                    DocumentEmbedding.vector.cosine_distance(vector)
-                )
-
-                # Apply metadata JSON filters
-                if filter_dict:
-                    for key, val in filter_dict.items():
-                        stmt = stmt.where(DocumentEmbedding.metadata_[key].astext == str(val))
-
-                stmt = stmt.limit(top_k)
-                result = await session.execute(stmt)
-                rows = result.scalars().all()
-
-                results = []
-                for row in rows:
-                    # Score estimation: pgvector returns cosine distance (0 to 2)
-                    # We map distance to similarity: 1 - distance
-                    # Retrieve the original distance for the similarity score.
-                    distance_stmt = select(DocumentEmbedding.vector.cosine_distance(vector)).where(
-                        DocumentEmbedding.id == row.id
+                distance = DocumentEmbedding.vector.cosine_distance(vector).label("distance")
+                stmt = select(DocumentEmbedding, distance).order_by(distance)
+                for key, val in (filter_dict or {}).items():
+                    # Compare JSON values without casting arbitrary document strings
+                    # to numeric/boolean SQL types. Mixed metadata remains a non-match.
+                    comparison = cast(DocumentEmbedding.metadata_[key], JSONB) == literal(
+                        val, type_=JSONB
                     )
-                    dist_res = await session.execute(distance_stmt)
-                    distance = dist_res.scalar() or 0.0
-                    score = 1.0 - distance
-
-                    results.append(
-                        {"id": row.id, "score": score, "text": row.text, "metadata": row.metadata_}
-                    )
+                    stmt = stmt.where(comparison)
+                result = await session.execute(stmt.limit(top_k))
+                results = [
+                    {
+                        "id": row.id,
+                        "score": 1.0 - float(distance),
+                        "text": row.text,
+                        "metadata": dict(row.metadata_ or {}),
+                    }
+                    for row, distance in result.all()
+                ]
                 return results
         except Exception as e:
-            logger.error(f"pgvector query failed: {str(e)}")
-            return []
+            raise VectorStoreError("pgvector query failed") from e
 
     async def delete(self, ids: List[str]) -> bool:
         await self._init_db()
@@ -121,8 +117,7 @@ class PgVectorStore(BaseVectorStore):
                 await session.commit()
             return True
         except Exception as e:
-            logger.error(f"pgvector delete failed: {str(e)}")
-            return False
+            raise VectorStoreError("pgvector delete failed") from e
 
     async def clear(self) -> bool:
         await self._init_db()
@@ -134,8 +129,7 @@ class PgVectorStore(BaseVectorStore):
                 await session.commit()
             return True
         except Exception as e:
-            logger.error(f"pgvector clear failed: {str(e)}")
-            return False
+            raise VectorStoreError("pgvector clear failed") from e
 
     async def verify_connectivity(self) -> bool:
         try:
@@ -143,5 +137,7 @@ class PgVectorStore(BaseVectorStore):
                 await session.execute(text("SELECT 1"))
             return True
         except Exception as e:
-            logger.error(f"pgvector connection verification failed: {str(e)}")
-            return False
+            raise VectorStoreError("pgvector connection verification failed") from e
+
+    async def close(self) -> None:
+        await engine.dispose()
