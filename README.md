@@ -89,6 +89,22 @@ black --check .
 
 The evaluation uses a temporary SQLite database, the real ingestor and retriever, and the supplied synthetic corpus. It reports Recall@K, MRR, scope retention and abstention checks; regressions return a nonzero exit code. These fixtures catch pipeline mistakes, not real-world retrieval quality. See [evaluation methodology](RAG_EVALUATION.md) before evaluating your own documents.
 
+### Check what the citation supports
+
+Try a question whose answer depends on a policy date. Put an expired
+policy and its replacement in the same test document. The expected
+document can rank first while the answer still cites the expired clause.
+
+Record the expected passage, the retrieved passage and the clause cited
+in the answer. If the current clause was missing from the retrieved set,
+inspect chunking and ranking. If both clauses were present, check how the
+answer selected its evidence. Add this as a separate review alongside
+the source-level regression checks.
+
+[Acadify’s RAG benchmark design](https://acadifysolution.com/blogs/post/enterprise-rag-benchmark-retrieval-groundedness-latency-cost)
+also covers latency and cost. It describes a measurement plan and
+reports no measured results for this repository.
+
 ## Fit and limits
 
 Use this backend to learn the ingestion/retrieval boundary, reproduce a retrieval regression, or prototype a document assistant with inspectable source chunks. Provider adapters offer extension points without changing API routes.
