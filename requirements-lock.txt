@@ -37,12 +37,11 @@ mypy_extensions==1.2.0
 numpy==2.4.6
 openai==3.62.2
 opentelemetry-api==1.45.3
-orjson==3.13.0
 packageurl-python==0.17.6
 packaging==26.4
 pathspec==1.1.1
 pgvector==0.5.1
-pinecone==10.3.0
+pinecone==11.1.0
 pip-requirements-parser==32.0.1
 pip_api==0.0.35
 pip_audit==2.10.1
